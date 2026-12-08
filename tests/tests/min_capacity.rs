@@ -184,3 +184,65 @@ fn m1_documented_minimums_are_correct() {
     assert_eq!(escrow_min, 115 * CKB);
     assert_eq!(recipient_min, 42 * CKB);
 }
+
+// A group of two escrow cells where only the first is approved. Fixture A shows that the
+// release path of the naive lock accepts this; the milestone path checks every cell of the
+// group in both modes, so both versions reject (code 10). Outputs are large enough, so the
+// node's capacity rule has nothing to say here.
+#[test]
+fn m1_group_second_cell_not_approved() {
+    for mode in [0u8, 1u8] {
+        let (mut ctx, op, dep) = env();
+        let recip = dummy_lock(1);
+        let refund = dummy_lock(2);
+        let lock = ctx
+            .build_script(&op, lock_args(mode, &recip, &refund, DEADLINE))
+            .unwrap();
+        let mk = |ctx: &mut Context, state: u8| {
+            let o = ctx.create_cell(
+                CellOutput::new_builder()
+                    .capacity(300 * CKB)
+                    .lock(lock.clone())
+                    .build(),
+                Bytes::from(vec![state]),
+            );
+            CellInput::new_builder().previous_output(o).build()
+        };
+        let a = mk(&mut ctx, 1);
+        let b = mk(&mut ctx, 0);
+        let amount = 60 * CKB;
+        let outputs = vec![out(&recip, amount), out(&lock, 600 * CKB - amount)];
+        let datas = vec![Bytes::new(), Bytes::from(vec![1u8])];
+        let node_rule_rejects = outputs.iter().zip(datas.iter()).any(|(o, d)| {
+            o.is_lack_of_capacity(Capacity::bytes(d.len()).unwrap())
+                .unwrap()
+        });
+        let mut witness = vec![2u8];
+        witness.extend_from_slice(&amount.to_le_bytes());
+        let tx = TransactionBuilder::default()
+            .cell_dep(dep)
+            .input(a)
+            .input(b)
+            .outputs(outputs)
+            .outputs_data(datas.iter().map(|d| d.pack()).collect::<Vec<_>>())
+            .witness(Bytes::from(witness).pack())
+            .witness(Bytes::new().pack())
+            .build();
+        let tx = ctx.complete_tx(tx);
+        let script = ctx
+            .verify_tx(&tx, MAX_CYCLES)
+            .map(|_| ())
+            .map_err(|e| format!("{:?}", e));
+        let o = Outcome {
+            script,
+            node_rule_rejects,
+        };
+        report(
+            "M1 milestone, 2nd cell of the group NOT approved",
+            mode,
+            &o,
+            false,
+            false,
+        );
+    }
+}

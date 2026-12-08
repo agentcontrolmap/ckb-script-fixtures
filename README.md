@@ -19,6 +19,7 @@ This is not a scanner, not an audit and not a security framework. The lock scrip
 | M1a | Milestone release of 20 of 300 CKB: the recipient output is below its own 42 CKB minimum (the test lock; a standard secp256k1 lock needs 61 CKB) | accepts | rejects (code 40) |
 | M1b | Milestone release of 200 of 300 CKB: the remainder (100 CKB) is below the escrow cell's own 115 CKB minimum | accepts | rejects (code 41) |
 | M1 control | Milestone release of 60 of 300 CKB | accepts | accepts |
+| M1 group | Milestone release from a group of two escrow cells, the second one not approved (the milestone path checks every cell in both versions, unlike fixture A) | rejects (code 10) | rejects (code 10) |
 | control | One approved cell, normal release | accepts | accepts |
 
 Results for A to D come from a run of exactly these sources in a private repository (all 5 tests passed). The workflow in this repository re-runs them on every push; see the Actions tab. The M1 rows were run in GitHub Actions on branch m1-min-capacity (run 47999982744): all 4 M1 tests passed and the output matches the table; the Actions tab has the log.
