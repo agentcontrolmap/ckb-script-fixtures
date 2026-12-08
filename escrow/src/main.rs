@@ -39,6 +39,53 @@ fn since(index: usize, source: Source) -> Result<u64, SysError> {
     Ok(u64::from_le_bytes(b))
 }
 
+// occupied capacity of the cell: the minimum capacity the node requires for it
+fn occupied(index: usize, source: Source) -> Result<u64, SysError> {
+    let mut b = [0u8; 8];
+    syscalls::load_cell_by_field(&mut b, 0, index, source, CellField::OccupiedCapacity)?;
+    Ok(u64::from_le_bytes(b))
+}
+
+// index of the first output whose lock hash equals h
+fn first_output_with_lock(h: &[u8; 32]) -> Result<Option<usize>, i8> {
+    let mut i = 0;
+    loop {
+        match lock_hash(i, Source::Output) {
+            Ok(lh) => {
+                if &lh == h {
+                    return Ok(Some(i));
+                }
+            }
+            Err(SysError::IndexOutOfBound) => return Ok(None),
+            Err(_) => return Err(21),
+        }
+        i += 1;
+    }
+}
+
+// the one output that keeps the escrow lock (the remainder); more than one is an error
+fn successor() -> Result<Option<usize>, i8> {
+    let own = lock_hash(0, Source::GroupInput).map_err(e)?;
+    let mut found = None;
+    let mut i = 0;
+    loop {
+        match lock_hash(i, Source::Output) {
+            Ok(lh) => {
+                if lh == own {
+                    if found.is_some() {
+                        return Err(33);
+                    }
+                    found = Some(i);
+                }
+            }
+            Err(SysError::IndexOutOfBound) => break,
+            Err(_) => return Err(21),
+        }
+        i += 1;
+    }
+    Ok(found)
+}
+
 fn state(index: usize, source: Source) -> Result<u8, SysError> {
     let mut b = [0u8; 1];
     let n = syscalls::load_cell_data(&mut b, 0, index, source)?;
@@ -84,6 +131,40 @@ fn paid_to(h: &[u8; 32]) -> Result<u64, i8> {
         i += 1;
     }
     Ok(total)
+}
+
+// milestone release: `amount` goes to the recipient, the rest stays in one escrow cell.
+// hardened additionally requires every one of those two outputs to meet its own
+// occupied capacity (the node rejects a transaction with an output below it).
+fn milestone(amount: u64, hardened: bool, recipient: &[u8; 32]) -> Result<(), i8> {
+    // every cell of the group must be approved, in both modes, so that this path
+    // differs between naive and hardened only in the capacity check below
+    let (total, all_approved) = group_inputs()?;
+    if !all_approved {
+        return Err(10);
+    }
+    if amount > total {
+        return Err(16);
+    }
+    let r = first_output_with_lock(recipient)?.ok_or(11i8)?;
+    let r_cap = cap(r, Source::Output).map_err(e)?;
+    if r_cap != amount {
+        return Err(17);
+    }
+    let s = successor()?.ok_or(18i8)?;
+    let s_cap = cap(s, Source::Output).map_err(e)?;
+    if s_cap != total - amount {
+        return Err(19);
+    }
+    if hardened {
+        if r_cap < occupied(r, Source::Output).map_err(e)? {
+            return Err(40);
+        }
+        if s_cap < occupied(s, Source::Output).map_err(e)? {
+            return Err(41);
+        }
+    }
+    Ok(())
 }
 
 fn run() -> Result<(), i8> {
@@ -180,6 +261,15 @@ fn run() -> Result<(), i8> {
                 return Err(32);
             }
             Ok(())
+        }
+        // milestone release (witness: path byte 2, then the amount as u64 little endian)
+        (2, 0) | (2, 1) => {
+            if wn < 9 {
+                return Err(4);
+            }
+            let mut ab = [0u8; 8];
+            ab.copy_from_slice(&wb[1..9]);
+            milestone(u64::from_le_bytes(ab), mode == 1, &recipient)
         }
         _ => Err(5),
     }

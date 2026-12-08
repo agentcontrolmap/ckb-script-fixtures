@@ -16,9 +16,16 @@ This is not a scanner, not an audit and not a security framework. The lock scrip
 | B5 | Refund with a timestamp metric | accepts | rejects (code 30) |
 | C | Refund paying 400 of 1000 (the 600 difference becomes fee for the miner) | accepts | rejects (code 32) |
 | D | Anyone creates a cell with the escrow lock, deadline 0 and "approved" state | accepted: no script validates creation | not applicable |
+| M1a | Milestone release of 20 of 300 CKB: the recipient output is below its own 42 CKB minimum (the test lock; a standard secp256k1 lock needs 61 CKB) | accepts | rejects (code 40) |
+| M1b | Milestone release of 200 of 300 CKB: the remainder (100 CKB) is below the escrow cell's own 115 CKB minimum | accepts | rejects (code 41) |
+| M1 control | Milestone release of 60 of 300 CKB | accepts | accepts |
 | control | One approved cell, normal release | accepts | accepts |
 
-Results above come from a run of exactly these sources in a private repository (all 5 tests passed). The workflow in this repository re-runs them on every push; see the Actions tab.
+Results for A to D come from a run of exactly these sources in a private repository (all 5 tests passed). The workflow in this repository re-runs them on every push; see the Actions tab. M1 rows are new and have not been run in CI at the time of writing; the Actions tab shows their result.
+
+### About M1
+
+`ckb-testtool` runs only the scripts. The node also checks that every output holds at least its own occupied capacity (its `CapacityVerifier` uses `CellOutput::is_lack_of_capacity`). `tests/tests/min_capacity.rs` calls that same function on the transaction outputs and prints the result next to the script result, so a reader sees both: the naive lock accepts the split, the node rule would reject it, the hardened lock rejects it first. The minimums quoted (115 CKB and 42 CKB) are computed by a test in the same file. No node is started: running the same transactions on a local dev chain is still planned.
 
 ## What these fixtures do NOT show
 
@@ -40,7 +47,7 @@ The exact environment variables for the C toolchain are in `.github/workflows/te
 
 ## Planned
 
-- A fixture for a minimum-capacity remainder case on a local dev chain.
+- The minimum-capacity case (M1) run on a local dev chain with a real node. The in-process version is in the table above.
 - A fixture for a feed-timestamp upper-bound scenario, only if a standalone reproduction is possible from public source.
 - One further public CKB script, tested with its owner's consent. Negative results are published too.
 
